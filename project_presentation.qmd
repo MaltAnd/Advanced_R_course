@@ -1,0 +1,293 @@
+---
+title: "Country Lyrics - Baby, Boots and Beer"
+format: revealjs
+editor: visual
+---
+
+## Libraries
+```{r, echo = T}
+library(tidyverse)
+library(gt)
+```
+
+## Dataset
+```{r, echo = T}
+tuesdata <- tidytuesdayR::tt_load('2026-08-25')
+country_lyrics <- tuesdata$country_lyrics
+country_lyrics %>% head()
+```
+## Visualisation
+```{r, echo=TRUE}
+overview_table <- country_lyrics %>%
+  select(song, artist, featuring, entered_top_30_in, lyrics, writers, producer, rough_order) %>%
+  slice(1) %>%
+  gt() %>%
+  tab_header(
+    title = "Overview of Country Songs") %>%
+  cols_label(
+    song = "Song",
+    artist = "Artist",
+    featuring = "Featuring",
+    entered_top_30_in = "Entered Top 30",
+    lyrics = "Lyrics",
+    writers = "Writers",
+    producer = "Producer",
+    rough_order = "Order")
+
+```
+
+---
+```{r}
+overview_table
+```
+
+
+## Choice of dataset
+
+- We have earlier struggled with data wrangling strings
+
+- Country_lyrics full of (long!) strings
+
+- Playground for exploring the stringr package
+
+## Columns of specfic interest
+
+Year the song entered the top 30
+
+```{r, echo = T}
+table(country_lyrics$entered_top_30_in)
+```
+
+Artist name
+
+```{r, echo = T}
+head(country_lyrics$artist)
+```
+
+Full lyrics of the song
+
+```{r, echo = T}
+country_lyrics$lyrics[43]
+```
+
+## Thematic word search - str coding
+```{r, echo = T}
+words = c("baby", "beer", "boot", "truck", "road", "jeans", "whiskey")
+
+country_lyrics <- country_lyrics %>%
+  ###To ensure stringr gets everything, tolower() is used
+  mutate (lyrics = tolower(lyrics)) %>%
+  mutate (baby = str_count(lyrics, "baby"),
+          beer = str_count(lyrics, "beer"),
+          boot = str_count(lyrics, "boot"),
+          truck = str_count(lyrics, "truck"),
+          road = str_count(lyrics, "road"),
+          jeans = str_count(lyrics, "jeans"),
+          whiskey = str_count(lyrics, "whiskey")
+  )
+
+words_lyrics <- country_lyrics %>% select(entered_top_30_in, words)
+
+words_avg <- words_lyrics %>%
+  group_by(entered_top_30_in) %>%
+  summarise(across(where(is.numeric), ~ mean(.x, na.rm = TRUE)), .groups = "drop")
+
+words_avg_long <- pivot_longer(words_avg, -entered_top_30_in, names_to = "Words")
+
+```
+
+## GGplotting word frequency 
+```{r, echo = T}
+thematicW_plot <- words_avg_long  %>% ggplot(aes(entered_top_30_in, y = value, color = Words, shape = Words)) +
+  geom_line(size = 1) + 
+  geom_point(size = 3) + 
+  labs(title = "Use of stereotypical country words in top30 lyrics",
+       x = "Year of top30 entry",
+       y = "Count of mentions across entries") +
+  theme_bw()
+
+```
+
+---
+```{r}
+thematicW_plot
+```
+
+
+## Looking indepth on the word "Baby" 
+```{r, echo = T}
+median_word_use <- country_lyrics %>%
+  group_by(artist) %>%
+  summarise(baby_median = median(baby)) %>%
+  ungroup()
+
+#count the median use of "baby" across the entire dataset
+median_baby <- median(median_word_use$baby_median)
+
+```
+
+---
+```{r, echo = T}
+#count how many times the artist entered top 30
+artist_popularity <- country_lyrics %>% 
+  group_by(artist) %>%
+  summarise(artist_sum = n()) %>%
+  arrange(desc(artist_sum)) %>%
+  ungroup () 
+
+artist_popularity %>% head()
+```
+---
+
+```{r, echo = T}
+# join data sets so there is a common dataset with artist popularity and lyrics
+popular_country_singers <- left_join(artist_popularity, country_lyrics, by = join_by(artist))
+
+# merge with median word use per song
+popular_country_singers_median_words <- left_join(popular_country_singers, median_word_use, by = join_by(artist))
+
+popular_country_singers_median_words <- popular_country_singers_median_words %>%
+  mutate(entered_top_30_in = factor(entered_top_30_in))
+```
+
+## GGplot code 
+```{r, echo = T, warning=FALSE}
+baby_plot <- ggplot(popular_country_singers_median_words, aes (x = artist_sum, y = baby_median)) + 
+  geom_jitter(aes(color = entered_top_30_in), show.legend = TRUE) + 
+  geom_smooth(method = "lm") + 
+  geom_hline(yintercept = median_baby, color = "red", linetype = "dashed") +
+  theme_bw () + 
+  labs(x = "Number of songs in top 30", y = "Median use of 'baby' per song", color = "Year")
+
+```
+
+---
+```{r}
+baby_plot
+```
+
+## Looking into lyrics - title length
+```{r, echo = T}
+country_lyrics <- country_lyrics %>%
+  mutate(title_length = str_length(song))
+
+title_plot <- ggplot(country_lyrics, aes(x = factor(entered_top_30_in), y = title_length, 
+                           fill = factor(entered_top_30_in))) +
+  geom_boxplot() +
+  scale_fill_brewer(palette = "Blues") +
+  labs(
+    title = "Song Title Length by Top 30 Entry",
+    x = "Year Entered",
+    y = "Title Length (characters)") +
+  geom_hline(
+    yintercept = mean(country_lyrics$title_length, na.rm = TRUE),
+    linetype = "dashed", colour = "red") +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.title = element_text(face = "bold"),
+    legend.position = "none"
+  )
+```
+
+---
+```{r}
+title_plot
+```
+
+## Looking into lyrics - song length 
+```{r, echo = T}
+country_lyrics <- country_lyrics %>% mutate(lyric_length = str_count(lyrics))
+
+lyric_length <- country_lyrics %>% select(entered_top_30_in, lyric_length) %>% group_by(entered_top_30_in) %>% summarise(across(where(is.numeric), ~ mean(.x, na.rm = TRUE)), .groups = "drop")
+
+linear_model <- lyric_length %>% lm(lyric_length~ entered_top_30_in, data = .)
+
+
+lyric_plot <- lyric_length %>% ggplot(aes(x = entered_top_30_in, y = lyric_length,)) + 
+  geom_point(size = 3) + 
+  geom_smooth(method = "lm", se = T) +
+  labs(title = "Character count per song (mean) given the year of top30 placement",
+       x = "Year of top 30 entry",
+       y = "Song length in characters") +
+  theme_bw()
+```
+
+---
+```{r}
+lyric_plot
+```
+
+## Into the rabbit hole - letter proportions
+```{r, echo = T}
+
+lyrics <- country_lyrics %>% select(entered_top_30_in, lyrics)
+
+letter_counts <- lyrics %>%
+  mutate(letter = str_split(lyrics, "")) %>%
+  unnest(letter) %>%
+  filter(letter %in% letters) %>%
+  count(entered_top_30_in, letter) %>%
+  group_by(entered_top_30_in) %>%
+  mutate(
+    total_chars = sum(n),
+    proportion = n / total_chars) %>%
+  ungroup() %>% 
+  mutate(Top30 = as.factor(entered_top_30_in))
+
+letter_plot <- letter_counts %>% ggplot(aes(x = letter, y = proportion, color = Top30)) + 
+  geom_point() + 
+  labs(title = "Letter usage per year",
+       x = "",
+       y = "Proportion of characters") +
+  theme_bw()
+
+```
+
+---
+```{r}
+letter_plot
+```
+
+## Some addition
+```{r, echo = TRUE}
+library(gutenbergr)
+books <- gutenberg_download(c(1342, 84, 11)) 
+#Pride & Prejudice, Frankenstein, Alice in wonderland
+book_counts <- books %>%
+mutate(letter = str_split(tolower(text), "")) %>%
+unnest(letter) %>%
+filter(letter %in% letters) %>%
+count(letter) %>%
+mutate(
+  total_chars = sum(n),
+  proportion = n / total_chars
+) %>%
+arrange(desc(proportion))
+```
+
+---
+
+```{r, echo=TRUE}
+letter_plot_2 <- letter_counts %>% ggplot(aes(x = letter, y = proportion, color = Top30)) + 
+  geom_point() + 
+  labs(title = "Letter usage per year",
+       x = "",
+       y = "Proportion of characters") +
+  geom_point(
+    data = book_counts,
+    aes(x = letter, y = proportion),
+    inherit.aes = FALSE,
+    color = "black",
+    size = 3,
+    shape = "circle plus"
+  ) +
+  theme_bw()
+```
+
+---
+
+```{r}
+letter_plot_2
+```
+
